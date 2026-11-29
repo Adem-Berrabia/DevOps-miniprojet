@@ -1,0 +1,112 @@
+# Mini-projet DevOps 2026
+#   Application:  docker compose up -d
+#   + Monitoring: docker compose --profile monitoring up -d
+#
+# Variables are read from .env (see .env.example); defaults below make the
+# project work even without a .env file.
+
+services:
+  # ---------- Database (official image) ----------
+  db:
+    image: postgres:16-alpine
+    container_name: tasks-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_NAME:-tasksdb}
+    volumes:
+      - db_data:/var/lib/postgresql/data                       # persistence
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro  # schema + seed
+    networks:
+      - app-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-tasksdb}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ---------- Backend (Node.js / Express) ----------
+  backend:
+    build: ./backend
+    image: ${DOCKERHUB_USER:-local}/devops-backend:latest
+    container_name: tasks-backend
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      DB_HOST: db            # service name = DNS name on the Docker network
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_NAME: ${DB_NAME:-tasksdb}
+    ports:
+      - "${BACKEND_PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - app-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ---------- Frontend (React build served by nginx) ----------
+  frontend:
+    build: ./frontend
+    image: ${DOCKERHUB_USER:-local}/devops-frontend:latest
+    container_name: tasks-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    depends_on:
+      - backend
+    networks:
+      - app-net
+
+  # ---------- Bonus: monitoring (profile "monitoring") ----------
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: prometheus
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - backend
+    networks:
+      - app-net
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: grafana
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - app-net
+
+# One user-defined bridge network: services reach each other by name.
+networks:
+  app-net:
+    driver: bridge
+
+# Named volumes: data survives `docker compose down` (not `down -v`).
+volumes:
+  db_data:
+  prometheus_data:
+  grafana_data:
