@@ -90,7 +90,7 @@ export default function App() {
         <h1>Task Manager</h1>
         <span className="badge">{health}</span>
       </header>
-      <p className="subtitle">React · Node/Express · PostgreSQL · Docker Compose</p>
+      <p className="subtitle">Projet DevOps 2026 · Docker Compose</p>
 
       {error && <div className="error">{error}</div>}
 
